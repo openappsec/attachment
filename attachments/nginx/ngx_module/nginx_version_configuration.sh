@@ -25,21 +25,59 @@ CURRENT_PWD=$(pwd)
 mkdir -p ${BUILD_OUTPUT_DIR}
 cd ${BUILD_OUTPUT_DIR}
 
-wget --no-check-certificate https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz
+NGINX_SOURCE_NAME=nginx-${NGINX_VERSION}
+NGINX_SOURCE_URL=https://nginx.org/download/${NGINX_SOURCE_NAME}.tar.gz
+
+# Kong patches nginx core structs (e.g. ngx_http_headers_in_t since Kong 3.9.3), so a module built
+# against vanilla nginx loads but reads wrong request fields. Build against Kong's OpenResty + patches.
+IS_KONG=false
+if grep -q "lua-kong-nginx-module" ${NGINX_VERSION_CONF_INPUT_PATH}; then
+    IS_KONG=true
+    if [[ -z ${KONG_VERSION} && "${1}" == "--docker" ]]; then
+        KONG_VERSION=$(docker run -it ${2} kong version | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)
+    fi
+    if [[ -z ${KONG_VERSION} ]]; then
+        echo "Kong target detected: set KONG_VERSION to the target's 'kong version'"
+        exit 1
+    fi
+    NGINX_SOURCE_NAME=openresty-$(grep -oE "openresty/[0-9.]+" ${NGINX_VERSION_CONF_INPUT_PATH} | cut -d/ -f2)
+    NGINX_SOURCE_URL=https://openresty.org/download/${NGINX_SOURCE_NAME}.tar.gz
+fi
+
+wget --no-check-certificate ${NGINX_SOURCE_URL}
 if [[ $? != 0 ]]; then
-    echo "Failed to download NGINX source code. Path used: 'https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz'"
+    echo "Failed to download NGINX source code. Path used: '${NGINX_SOURCE_URL}'"
     exit 1
 fi
 
-tar -xzvf nginx-${NGINX_VERSION}.tar.gz
+tar -xzvf ${NGINX_SOURCE_NAME}.tar.gz
 if [[ $? != 0 ]]; then
-    echo "Failed to untar NGINX source code. Tar file: 'nginx-${NGINX_VERSION}.tar.gz'"
+    echo "Failed to untar NGINX source code. Tar file: '${NGINX_SOURCE_NAME}.tar.gz'"
     exit 1
 fi
 
-rm -f nginx-${NGINX_VERSION}.tar.gz
+rm -f ${NGINX_SOURCE_NAME}.tar.gz
 
-mv nginx-${NGINX_VERSION} nginx-src
+if [[ ${IS_KONG} == true ]]; then
+    wget --no-check-certificate -O kong.tar.gz https://github.com/Kong/kong/archive/refs/tags/${KONG_VERSION}.tar.gz && \
+        tar -xzf kong.tar.gz --wildcards "*/build/openresty/patches/nginx-${NGINX_VERSION}_*.patch"
+    if [[ $? != 0 ]]; then
+        echo "Failed to get Kong ${KONG_VERSION} nginx patches"
+        exit 1
+    fi
+    for kong_patch in $(ls kong-${KONG_VERSION}/build/openresty/patches/nginx-${NGINX_VERSION}_*.patch | sort); do
+        patch -p1 -d ${NGINX_SOURCE_NAME} < ${kong_patch}
+        if [[ $? != 0 ]]; then
+            echo "Failed to apply Kong patch: '${kong_patch}'"
+            exit 1
+        fi
+    done
+    rm -rf kong.tar.gz kong-${KONG_VERSION}
+    mv ${NGINX_SOURCE_NAME}/bundle/nginx-${NGINX_VERSION} nginx-src
+    rm -rf ${NGINX_SOURCE_NAME}
+else
+    mv nginx-${NGINX_VERSION} nginx-src
+fi
 cd nginx-src
 
 if test ! -f configured.ok; then
