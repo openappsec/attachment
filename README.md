@@ -63,6 +63,11 @@ On your compilation environment:
  make package 
 ```
 
+**Kong:** Kong patches NGINX's internal structures, so when `nginx -V` shows a Kong build the configuration script builds against Kong's OpenResty source with Kong's NGINX patches (requires `patch`). With `--docker` the Kong version is read from the image; with `--conf`, also set it to the output of `kong version` on the Kong server, e.g.:
+```bash
+ KONG_VERSION=3.9.5 ./attachments/nginx/ngx_module/nginx_version_configuration.sh --conf /tmp/nginx.ver build_out
+```
+
 #### NGINX plugin-associated libraries
 The NGINX plugin uses these libraries: shmem_ipc, compression_utils, and nginx_attachment_util.
 They can be found under the `lib` directory in the `<output path>` given to the CMake.
